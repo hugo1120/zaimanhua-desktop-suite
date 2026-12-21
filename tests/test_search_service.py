@@ -1,3 +1,5 @@
+import os
+
 from zaimanhua.backend.app_services import search_service
 from zaimanhua.backend.app_services.search_service import SearchService
 
@@ -69,6 +71,10 @@ def test_search_reloads_local_index_when_source_file_changes(monkeypatch, tmp_pa
     assert [item.title for item in first.items] == ["旧标题"]
 
     index_path.write_text("2|新标题|新作者\n", encoding="utf-8")
+    # Windows 上连续快速写入可能得到相同的 st_mtime_ns，显式推进时间戳，
+    # 让缓存失效逻辑可确定地被触发。
+    stat = index_path.stat()
+    os.utime(index_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
 
     second = service.search("新")
 

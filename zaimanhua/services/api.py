@@ -5,6 +5,7 @@ import os
 import ssl
 import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 
 import requests
 import urllib3
@@ -97,15 +98,41 @@ class ZaimanhuaAPI:
         return headers
 
     def login(self, username, password) -> bool:
-        try:
-            password_hashed = self._md5_hash(password)
-            data = {'username': username, 'passwd': password_hashed}
-            res = self.session.post(f'{self.account_url}/login/passwd', data=data, headers=self._get_headers(False), verify=False)
-            if res.status_code == 200 and res.json().get('errno') == 0:
-                self.token = res.json()['data']['user'].get('token', '')
-                return True
-        except Exception as e:
-            print(f'登录错误: {e}')
+        password_hashed = self._md5_hash(password)
+        data = {'username': username, 'passwd': password_hashed}
+        # account-api 在部分网络/代理环境下 TLS 握手失败；m 站的同源 /lpi
+        # 路径是官网当前使用的登录入口，作为兜底。
+        endpoints = (
+            f'{self.account_url}/login/passwd',
+            f'{self.mobile_url}/lpi/v1/login/passwd',
+        )
+        for url in endpoints:
+            try:
+                res = self.session.post(
+                    url,
+                    data=data,
+                    headers=self._get_headers(False),
+                    verify=False,
+                    timeout=15,
+                )
+            except Exception as e:
+                print(f'登录错误({url}): {e}')
+                continue
+            if res.status_code != 200:
+                continue
+            try:
+                payload = res.json()
+            except Exception:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get('errno') == 0:
+                user = (payload.get('data') or {}).get('user') or {}
+                token = str(user.get('token') or '')
+                if token:
+                    self.token = token
+                    return True
+            # 当前入口可达但登录未成功，继续尝试下一个入口。
         return False
 
     def get_manga_detail(self, manga_id: str) -> Dict[str, Any]:
@@ -115,38 +142,80 @@ class ZaimanhuaAPI:
         except:
             return {}
 
+    @staticmethod
+    def _parse_search_item(item: Dict[str, Any], status_label: str) -> Optional[Dict[str, str]]:
+        mid = item.get('id') or item.get('comic_id')
+        title = item.get('title')
+        if not mid or not title:
+            return None
+
+        authors = item.get('authors')
+        if isinstance(authors, list):
+            author_str = ','.join(
+                str(author.get('tag_name') or '').strip()
+                for author in authors
+                if isinstance(author, dict) and author.get('tag_name')
+            )
+        else:
+            author_str = str(authors or '').strip()
+
+        raw_status = item.get('status')
+        if isinstance(raw_status, list):
+            status_text = status_label
+        else:
+            status_text = str(raw_status or '').strip()
+
+        return {
+            'title': str(title),
+            'id': str(mid),
+            'author': author_str,
+            'source': 'api',
+            'status': status_text,
+            'cover_url': str(item.get('cover') or ''),
+        }
+
     def search_api(self, keyword: str) -> List[Dict[str, str]]:
-        """API 搜索 (V10 Feature)"""
-        results = []
-        try:
-            url = f'{self.base_url}/search/comic?_v=2.2.5&limit=20&page=1&q={keyword}'
-            res = self.session.get(url, headers=self._get_headers(), verify=False)
-            if res.status_code == 200:
+        """API 搜索（官网当前接口 /app/v1/search/index）"""
+        query = urlencode({'keyword': keyword, 'source': 0, 'page': 1, 'size': 20})
+        endpoints = (
+            f'{self.base_url}/search/index?{query}',
+            # 同源代理路径，v4api 不可达时兜底（官网前端就是走 m 站 /api）
+            f'{self.mobile_url}/api/app/v1/search/index?{query}',
+        )
+        for url in endpoints:
+            try:
+                res = self.session.get(url, headers=self._get_headers(), verify=False, timeout=10)
+            except Exception as e:
+                print(f'API Search Error({url}): {e}')
+                continue
+            if res.status_code != 200:
+                continue
+            try:
                 data = res.json()
-                if data.get('errno') == 0:
-                    payload = data.get('data') or {}
-                    for item in payload.get('data') or []:
-                        title = item.get('title')
-                        mid = str(item.get('comic_id'))
-                        cover = item.get('cover')
-                        authors = [a.get('tag_name') for a in (item.get('authors') or []) if isinstance(a, dict)]
-                        author_str = ','.join(authors) if authors else ''
-                        status_text = self.get_status_label(item.get('status') or []) or ''
-                        if title and mid:
-                            results.append({
-                                'title': title,
-                                'id': mid,
-                                'author': author_str,
-                                'source': 'api',
-                                'status': status_text,
-                                'cover_url': cover,
-                            })
-        except Exception as e:
-            print(f'API Search Error: {e}')
-        return results
+            except Exception:
+                continue
+            if not isinstance(data, dict) or data.get('errno') != 0:
+                continue
+            payload = data.get('data') or {}
+            rows = payload.get('list') if isinstance(payload, dict) else None
+            if rows is None and isinstance(payload, dict):
+                # 兼容旧接口的 data.data 结构
+                rows = payload.get('data')
+            if not isinstance(rows, list):
+                continue
+
+            results = []
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                parsed = self._parse_search_item(item, self.get_status_label(item.get('status') or []) or '')
+                if parsed:
+                    results.append(parsed)
+            return results
+        return []
 
     def search_web_scrape(self, keyword: str) -> List[Dict[str, str]]:
-        """原有网页爬虫搜索 (保留作为 fallback)"""
+        """保留的手动网页爬虫；不再作为 API 搜索的自动 fallback。"""
         results = []
         clean_kw = keyword.replace('_', ' ').strip()
         target_url = self.web_search_url + clean_kw
@@ -180,7 +249,7 @@ class ZaimanhuaAPI:
         return results
 
     def search_dynamic(self, keyword: str) -> List[Dict[str, str]]:
-        """解析网页搜索结果 + ID智能识别 + API优先"""
+        """解析搜索结果 + ID智能识别 + API优先"""
         results = []
         if keyword.isdigit():
             detail = self.get_manga_detail(keyword)
@@ -192,13 +261,8 @@ class ZaimanhuaAPI:
         api_results = self.search_api(keyword)
         if api_results:
             results.extend(api_results)
-        if not api_results:
-            print('API returned no results, falling back to Web Scrape...')
-            web_results = self.search_web_scrape(keyword)
-            existing_ids = {r['id'] for r in results}
-            for w in web_results:
-                if w['id'] not in existing_ids:
-                    results.append(w)
+        # 不再回退到 manhua.zaimanhua.com 的网页爬取：该域名在常见代理
+        # 分流下 TLS 握手失败，且官网已提供 /search/index 接口替代。
         return results
 
     def get_chapter_images(self, manga_id: str, chapter_id: str) -> Dict[str, Any]:

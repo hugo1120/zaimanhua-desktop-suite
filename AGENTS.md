@@ -33,6 +33,12 @@ npm --prefix "ui_web/frontend" run build
 - `build_exe.bat` 在打包前会删除 `build/` 和 `dist/`，执行前应确认当前产物目录可以被重建。
 - PyInstaller 产物目录为 `dist/hugo-zaimanhua/`，脚本会把 `manga_list.txt`、`zaimanhua/`、前端 `dist/` 和图标资源打入应用。
 
+## 上游接口事实（2026-12 核实）
+
+- 搜索：`GET https://v4api.zaimanhua.com/app/v1/search/index?keyword=...&source=0&page=1&size=20`。旧的 `/app/v1/search/comic` 已返回 `404 page not found`；列表在 `data.list`，漫画 ID 用 `id`（`comic_id` 可能为 0），`authors` / `status` 为字符串。
+- 登录：`account-api.zaimanhua.com` 在部分网络/代理（如 Clash TUN）下 TLS 握手失败；同源入口 `https://m.zaimanhua.com/lpi/v1/login/passwd` 可用，客户端会自动 fallback。
+- 最近更新、详情、章节、图片接口未变；`manhua.zaimanhua.com` 的网页搜索在代理分流下不可用，已不再作为自动 fallback。
+
 ## 当前关键接口
 
 - `GET /api/auth/session`

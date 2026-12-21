@@ -16,6 +16,11 @@ env/
 .env.*
 !.env.example
 
+# Local runtime state (user-specific; config.json 可能包含登录 token)
+/config.json
+/library_cache.json
+/queue.json
+
 # Frontend
 ui_web/frontend/node_modules/
 ui_web/frontend/dist/
@@ -51,3 +56,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.lnk
+
+# Agent / local tooling
+.claude/settings.local.json
+.claude/worktrees/

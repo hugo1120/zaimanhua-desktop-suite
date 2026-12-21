@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import json
+import time
 from typing import Any
 
 from fastapi import HTTPException
@@ -7,6 +10,23 @@ from fastapi import HTTPException
 from zaimanhua.core.desktop_debug import desktop_log
 from zaimanhua.backend.schemas.auth import SessionResponse
 from zaimanhua.backend.schemas.common import OperationResponse
+
+
+def _token_is_expired(token: str) -> bool:
+    """JWT 的 exp 已过期时返回 True；无法解析的 token 维持旧行为。"""
+    parts = str(token or "").split(".")
+    if len(parts) != 3:
+        return False
+    payload = parts[1]
+    try:
+        padded = payload + "=" * (-len(payload) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        exp = data.get("exp")
+        if exp is None:
+            return False
+        return float(exp) <= time.time()
+    except Exception:
+        return False
 
 
 class AuthService:
@@ -25,6 +45,11 @@ class AuthService:
         username = str(data.get("username") or "")
         token = str(data.get("token") or "")
         remembered_password = str(data.get("remembered_password") or "")
+        if token and _token_is_expired(token):
+            desktop_log("backend.auth", "token_expired", username=username)
+            token = ""
+            data["token"] = ""
+            self._settings_service.write_raw_config(data)
         self._set_api_token(token)
         desktop_log(
             "backend.auth",
