@@ -17,6 +17,10 @@
 - [docs/superpowers/specs/2026-04-05-library-smart-update-design.md](../docs/superpowers/specs/2026-04-05-library-smart-update-design.md)：书库智能更新设计。
 - [docs/superpowers/specs/2026-04-05-index-crawler-recovery-design.md](../docs/superpowers/specs/2026-04-05-index-crawler-recovery-design.md)：索引更新恢复设计。
 
+## 变更记录
+
+- [2026-12-21 搜索 / 登录接口修复](changes/2026-12-21-search-login-api-fix.md)：搜索接口迁移、登录 fallback、过期 token 处理与打包验证。
+
 ## 长期有效事实
 
 - 后端入口是 `zaimanhua.backend.api.app:create_app`，不是模块级 `app`。
